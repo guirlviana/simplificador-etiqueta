@@ -64,3 +64,146 @@ test('layout com IBS/CBS: chave quebrada em duas linhas', () => {
   assert.equal(d.nf, '15');
   assert.equal(d.valida, true);
 });
+
+const { produtosDaDanfe, pedidoNoTexto, montar } = new Function(nucleo + '\nreturn { produtosDaDanfe, pedidoNoTexto, montar };')();
+
+const danfeAmazon = (pedido, observacao, itens) => `CHAVE DE ACESSO
+3526 1136 9590 2000 0131 5500 5000 0000 1813
+0000 0187
+NATUREZA DA OPERAÇÃO
+Venda Dentro do Estado
+NOME / RAZÃO SOCIAL
+Cliente Teste
+DATA DE EMISSÃO
+21/11/2026
+DADOS DOS PRODUTOS / SERVIÇOS
+DESCRIÇÃO DO PRODUTO / SERVIÇO CST / CFOP QTD / UN VLR UNIT VLR TOTAL BASES DE CÁLCULO ALÍQUOTAS VALOR DOS TRIBUTOS
+${itens}
+DADOS ADICIONAIS
+INFORMAÇÕES COMPLEMENTARES
+Pedido Amazon ${pedido}${observacao} DOCUMENTO EMITIDO POR ME OU EPP OPTANTE PELO SIMPLES
+NACIONAL. NAO GERA DIREITO A CREDITO FISCAL DE ICMS, ISS E IPI.`;
+
+const itemCopos = `2000000000005 - Conjunto 6 Copos 300ml
+Nadir Poema
+[NCM 70133700]
+CST . . . . . . . .
+CFOP . . . . . . . .
+1,000
+[UN]
+25,53 25,53 ICMS . . . . . . . .
+IBS / CBS . . . . . . . .`;
+
+const itemTacas = `2000000000001 - Kit 6 Tacas de Vidro Nadir
+[NCM 70133700]
+CST . . . . . . . .
+2,000
+[UN]
+30,00 60,00 ICMS . . . . . . . .`;
+
+test('DANFE da Amazon: produto, quantidade e SKU das Observações', () => {
+  const d = lerDanfe(danfeAmazon('702-1234567-7654321', ' SKU 610022', itemCopos));
+  assert.equal(d.pedido, '702-1234567-7654321');
+  assert.deepEqual(produtosDaDanfe(d), [{ sku: '610022', linhas: ['1 un · Conjunto 6 Copos 300ml Nadir Poema · SKU 610022'] }]);
+});
+
+test('DANFE da Amazon com dois produtos e dois SKUs', () => {
+  const d = lerDanfe(danfeAmazon('702-1234567-7654321', ' SKU 610022, KIT-TACAS-6', itemCopos + '\n' + itemTacas));
+  assert.deepEqual(produtosDaDanfe(d).map(p => p.linhas[0]), [
+    '1 un · Conjunto 6 Copos 300ml Nadir Poema · SKU 610022',
+    '2 un · Kit 6 Tacas de Vidro Nadir · SKU KIT-TACAS-6',
+  ]);
+});
+
+test('DANFE antiga sem SKU: só o produto e a quantidade', () => {
+  const d = lerDanfe(danfeAmazon('702-1234567-7654321', '', itemCopos));
+  assert.deepEqual(produtosDaDanfe(d), [{ sku: '', linhas: ['1 un · Conjunto 6 Copos 300ml Nadir Poema'] }]);
+});
+
+test('número de SKUs diferente do número de produtos: sem SKU', () => {
+  const d = lerDanfe(danfeAmazon('702-1234567-7654321', ' SKU 610022', itemCopos + '\n' + itemTacas));
+  assert.deepEqual(produtosDaDanfe(d).map(p => p.sku), ['', '']);
+});
+
+test('pedido no texto do OCR, mesmo com "Order 1D"', () => {
+  assert.equal(pedidoNoTexto('R 01000000\nOrder 1D: 702-7777777-1234567 S*tentati'), '702-7777777-1234567');
+  assert.equal(pedidoNoTexto('Order ID: 702-777O777-1234567'), null);
+  assert.equal(pedidoNoTexto('702-7777777-1234567 702-1111111-2222222'), null);
+});
+
+import { createRequire } from 'module';
+import zlib from 'zlib';
+const requerer = createRequire(import.meta.url);
+const pdfjsLib = requerer('pdfjs-dist/legacy/build/pdf.js');
+const PDFLib = requerer('pdf-lib');
+
+function png(largura, altura) {
+  const crc = b => { const c = Buffer.alloc(4); c.writeUInt32BE(zlib.crc32(b)); return c; };
+  const bloco = (tipo, dados) => { const t = Buffer.concat([Buffer.from(tipo), dados]); const n = Buffer.alloc(4); n.writeUInt32BE(dados.length); return Buffer.concat([n, t, crc(t)]); };
+  const cab = Buffer.alloc(13);
+  cab.writeUInt32BE(largura, 0); cab.writeUInt32BE(altura, 4); cab[8] = 8; cab[9] = 0;
+  const linhas = Buffer.alloc((largura + 1) * altura, 200);
+  for (let y = 0; y < altura; y++) linhas[y * (largura + 1)] = 0;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), bloco('IHDR', cab), bloco('IDAT', zlib.deflateSync(linhas)), bloco('IEND', Buffer.alloc(0))]);
+}
+
+async function pdfDeImagens(n) {
+  const doc = await PDFLib.PDFDocument.create();
+  const img = await doc.embedPng(png(60, 90));
+  for (let i = 0; i < n; i++) doc.addPage([595, 842]).drawImage(img, { x: 17, y: 0, width: 561, height: 842 });
+  return doc.save();
+}
+
+async function pdfDeTexto(texto) {
+  const doc = await PDFLib.PDFDocument.create();
+  const fonte = await doc.embedFont(PDFLib.StandardFonts.Helvetica);
+  const pagina = doc.addPage([595, 842]);
+  texto.split('\n').forEach((l, i) => pagina.drawText(l, { x: 20, y: 820 - i * 12, size: 8, font: fonte }));
+  return doc.save();
+}
+
+const danfePdf = async pedido => ({ nome: `danfe-${pedido}.pdf`, bytes: await pdfDeTexto(`DANFE\n${danfeAmazon(pedido, ' SKU 610022', itemCopos)}`) });
+
+test('lote da Amazon: o pedido de cada página vem do OCR e precisa bater com uma DANFE', async () => {
+  const lidos = ['Order ID: 702-1111111-1111111', 'Order 1D: 702-2222222-2222222'];
+  const imagens = [];
+  const r = await montar([
+    { nome: 'lote.pdf', bytes: await pdfDeImagens(2) },
+    await danfePdf('702-1111111-1111111'),
+    await danfePdf('702-2222222-2222222'),
+  ], { pdfjsLib, PDFLib, lerTexto: async img => { imagens.push(img); return lidos.shift(); } });
+  assert.equal(r.erros, 0);
+  assert.equal(r.amazon, 2);
+  assert.equal(r.comFaixa, 2);
+  assert.deepEqual(r.conferencia.map(c => c.venda), ['702-1111111-1111111', '702-2222222-2222222']);
+  assert.deepEqual(r.conferencia[0].produtos.map(p => p.sku), ['610022']);
+  assert.equal(imagens.length, 2);
+  assert.equal(new TextDecoder().decode(imagens[0].slice(0, 2)), 'P5');
+});
+
+test('lote da Amazon: pedido lido sem DANFE no PDF é erro', async () => {
+  const r = await montar([
+    { nome: 'lote.pdf', bytes: await pdfDeImagens(1) },
+    await danfePdf('702-1111111-1111111'),
+  ], { pdfjsLib, PDFLib, lerTexto: async () => 'Order ID: 702-9999999-9999999' });
+  assert.ok(r.erros > 0);
+  assert.ok(r.avisos.some(a => a.includes('702-9999999-9999999')));
+});
+
+test('lote da Amazon sem OCR é erro, e nada sai para a página', async () => {
+  const r = await montar([{ nome: 'lote.pdf', bytes: await pdfDeImagens(2) }], { pdfjsLib, PDFLib });
+  assert.ok(r.erros > 0);
+  assert.equal(r.total, 0);
+});
+
+test('etiqueta com o pedido no nome do arquivo não usa o OCR', async () => {
+  const doc = await PDFLib.PDFDocument.create();
+  doc.addPage([612, 792]).drawRectangle({ x: 20, y: 400, width: 200, height: 300 });
+  const r = await montar([
+    { nome: 'etiqueta-amazon-702-1111111-1111111.pdf', bytes: await doc.save() },
+    await danfePdf('702-1111111-1111111'),
+  ], { pdfjsLib, PDFLib, lerTexto: async () => { throw new Error('não devia chamar'); } });
+  assert.equal(r.erros, 0);
+  assert.equal(r.amazon, 1);
+  assert.deepEqual(r.conferencia[0].produtos.map(p => p.sku), ['610022']);
+});

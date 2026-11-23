@@ -136,12 +136,74 @@ function lerDanfe(texto) {
     d.emissao = (texto.match(/DATA DE EMISS[AÃ]O\s*(\d{2}\/\d{2}\/\d{4})/) || [])[1] || '';
     d.tipo = /NATUREZA DA OPERA[CÇ][AÃ]O\s*Venda/.test(texto) ? 'Saída' : 'Entrada';
     d.destinatario = (texto.match(/NOME\s*\/\s*RAZ[AÃ]O SOCIAL\s*\n(.+)/) || [])[1] || '';
+    d.itens = itensDaDanfe(texto);
+    const skus = (texto.match(/Pedido Amazon\s+\d{3}-\d{7}-\d{7}\s+SKU\s+([^\s,]+(?:\s*,\s*[^\s,]+)*)/) || [])[1];
+    d.skus = skus ? skus.split(/\s*,\s*/) : [];
   }
   return d;
 }
 
+function itensDaDanfe(texto) {
+  const linhas = texto.split('\n');
+  const ini = linhas.findIndex(l => /^DESCRI[CÇ][AÃ]O DO PRODUTO/.test(l));
+  const fim = linhas.findIndex(l => /^DADOS ADICIONAIS/.test(l));
+  if (ini < 0 || fim < ini) return [];
+  const itens = [];
+  let atual = null;
+  for (const l of linhas.slice(ini + 1, fim)) {
+    const inicio = l.match(/^\d{6,} - (.+)$/);
+    if (inicio) { atual = { nome: inicio[1], qtd: null, nomeAberto: true }; itens.push(atual); continue; }
+    if (!atual) continue;
+    if (/^\[NCM|^CST\b|^CFOP\b/.test(l)) { atual.nomeAberto = false; continue; }
+    if (atual.nomeAberto) { atual.nome += ' ' + l; continue; }
+    const qtd = l.match(/^(\d+),(\d{3})$/);
+    if (qtd && atual.qtd === null) atual.qtd = Number(`${qtd[1]}.${qtd[2]}`);
+  }
+  return itens.map(({ nome, qtd }) => ({ nome, qtd }));
+}
+
+function produtosDaDanfe(danfe) {
+  const itens = danfe.itens || [];
+  const skus = (danfe.skus || []).length === itens.length ? danfe.skus : [];
+  return itens.map((it, i) => {
+    const sku = skus[i] || '';
+    const linha = `${String(it.qtd ?? '?').replace('.', ',')} un · ${it.nome}${sku ? ` · SKU ${sku}` : ''}`;
+    return { sku, linhas: [linha] };
+  });
+}
+
 function pedidoAmazon(nomeArquivo) {
   return (nomeArquivo.match(/\d{3}-\d{7}-\d{7}/) || [])[0] || null;
+}
+
+function pedidoNoTexto(texto) {
+  const achados = new Set(String(texto || '').match(/(?<![\w-])\d{3}-\d{7}-\d{7}(?![\w-])/g) || []);
+  return achados.size === 1 ? [...achados][0] : null;
+}
+
+async function cinzaDoTopo(pagina, pdfjsLib, parte = 0.4) {
+  const ops = await pagina.getOperatorList();
+  const k = ops.fnArray.indexOf(pdfjsLib.OPS.paintImageXObject);
+  if (k < 0) return null;
+  const nome = ops.argsArray[k][0];
+  const img = await new Promise(ok => (nome.startsWith('g_') ? pagina.commonObjs : pagina.objs).get(nome, ok));
+  if (!img || !img.data) return null;
+  const { width: w, height: h, data, kind } = img;
+  const alt = Math.round(h * parte);
+  const cab = new TextEncoder().encode(`P5\n${w} ${alt}\n255\n`);
+  const saida = new Uint8Array(cab.length + w * alt);
+  saida.set(cab);
+  const bpp = kind === 3 ? 4 : kind === 2 ? 3 : 0;
+  const linha1bit = Math.ceil(w / 8);
+  for (let y = 0; y < alt; y++) {
+    for (let x = 0; x < w; x++) {
+      const j = y * w + x;
+      saida[cab.length + j] = bpp
+        ? (data[j * bpp] + data[j * bpp + 1] + data[j * bpp + 2]) / 3
+        : ((data[y * linha1bit + (x >> 3)] >> (7 - (x & 7))) & 1) * 255;
+    }
+  }
+  return saida;
 }
 
 function lerEtiqueta(texto) {
@@ -373,13 +435,15 @@ async function desenharTiktok(saida, etq, lista, num, fontes, PDFLib) {
   desenharAviso(pagina, negrito, degrees, y, y - lh * esc, x0 / 2);
 }
 async function lerArquivo(bytes, nome, pdfjsLib) {
-  const doc = await pdfjsLib.getDocument({ data: bytes.slice() }).promise;
+  const doc = await pdfjsLib.getDocument({ data: bytes.slice(), isOffscreenCanvasSupported: false }).promise;
   const paginas = [];
   for (let i = 1; i <= doc.numPages; i++) {
     const p = await doc.getPage(i);
     const texto = await textoDaPagina(p);
     const itens = (await p.getTextContent()).items.filter(it => it.str.trim()).map(it => ({ str: it.str.trim(), x: it.transform[4], y: it.transform[5], w: it.width }));
-    paginas.push({ arquivo: nome, indice: i - 1, texto, itens, tipo: classificar(texto), largura: p.view[2] - p.view[0], altura: p.view[3] - p.view[1] });
+    const tipo = classificar(texto);
+    const imagem = tipo === 'imagem' && !pedidoAmazon(nome) ? await cinzaDoTopo(p, pdfjsLib) : null;
+    paginas.push({ arquivo: nome, indice: i - 1, texto, itens, tipo, imagem, largura: p.view[2] - p.view[0], altura: p.view[3] - p.view[1] });
   }
   return paginas;
 }
@@ -435,7 +499,7 @@ function desenharFaixa(pagina, danfe, fontes, rgb, amazon = false) {
   pagina.drawText(danfe.chave, { x: centro - normal.widthOfTextAtSize(danfe.chave, 5.8) / 2, y: 6.7, size: 5.8, font: normal, color: preto });
 }
 
-async function montar(arquivos, { pdfjsLib, PDFLib }) {
+async function montar(arquivos, { pdfjsLib, PDFLib, lerTexto }) {
   const { PDFDocument, StandardFonts, rgb, degrees } = PDFLib;
   const avisos = [];
   const paginas = [];
@@ -458,10 +522,22 @@ async function montar(arquivos, { pdfjsLib, PDFLib }) {
   }
 
   const amazon = [];
+  let semPedido = 0;
   for (const p of paginas.filter(p => p.tipo === 'imagem')) {
     const pedido = pedidoAmazon(p.arquivo);
-    if (pedido) amazon.push({ p, pedido });
-    else avisos.push(`Página não reconhecida e deixada de fora (${p.arquivo}, página ${p.indice + 1}). Se for etiqueta da Amazon, o nome do arquivo precisa ter o número do pedido.`);
+    if (pedido) { amazon.push({ p, pedido }); continue; }
+    const onde = `${p.arquivo}, página ${p.indice + 1}`;
+    if (!p.imagem || !lerTexto) {
+      avisos.push(`Página não reconhecida e deixada de fora (${onde}). Se for etiqueta da Amazon, o nome do arquivo precisa ter o número do pedido.`);
+      if (p.imagem) semPedido++;
+      continue;
+    }
+    const lido = pedidoNoTexto(await lerTexto(p.imagem));
+    if (lido && notasAmazon.has(lido)) { amazon.push({ p, pedido: lido, lote: true }); continue; }
+    semPedido++;
+    avisos.push(lido
+      ? `Pedido Amazon ${lido} (${onde}): a DANFE dele não está no PDF. Nada saiu para a página.`
+      : `Etiqueta da Amazon sem pedido legível (${onde}). Nada saiu para a página.`);
   }
 
   for (const p of paginas.filter(p => p.tipo === 'outra')) {
@@ -545,10 +621,11 @@ async function montar(arquivos, { pdfjsLib, PDFLib }) {
   }
 
   const usadasAmazon = new Set();
-  for (const [k, { p, pedido }] of amazon.entries()) {
+  for (const [k, { p, pedido, lote }] of amazon.entries()) {
     const n = etiquetas.length + k + 1;
     const danfe = notasAmazon.get(pedido) || null;
-    conferencia.push({ numero: n, venda: pedido, cliente: danfe ? danfe.destinatario : '', produtos: [] });
+    const produtos = danfe ? produtosDaDanfe(danfe) : [];
+    conferencia.push({ numero: n, venda: pedido, cliente: danfe ? danfe.destinatario : '', produtos });
     if (usadasAmazon.has(pedido)) avisos.push(`Pedido Amazon ${pedido}: a etiqueta aparece duas vezes. Saíram as duas.`);
     if (danfe) {
       usadasAmazon.add(pedido);
@@ -557,16 +634,34 @@ async function montar(arquivos, { pdfjsLib, PDFLib }) {
       faltando++;
       avisos.push(`Pedido Amazon ${pedido}: a DANFE não está no PDF. A etiqueta saiu com um aviso em vermelho.`);
     }
-    if (Math.abs(p.largura - 612) > 2 || Math.abs(p.altura - 792) > 2) {
+    if (!lote && (Math.abs(p.largura - 612) > 2 || Math.abs(p.altura - 792) > 2)) {
       avisos.push(`Pedido Amazon ${pedido}: a página da etiqueta não tem o tamanho esperado. Confira se a etiqueta saiu inteira.`);
     }
 
+    const corte = lote ? { left: 0, right: p.largura, bottom: 0, top: p.altura } : AMZ;
+    const linhas = produtos.map(pr => pr.linhas[0]);
+    const tamCanhoto = 7, entre = 9;
+    const canhoto = linhas.length ? 8 + linhas.length * entre : 0;
     const pagina = saida.addPage([SAIDA_L, SAIDA_A]);
-    const embutida = await saida.embedPage(fontesPdf[p.arquivo].getPage(p.indice), AMZ);
-    const esc = Math.min((SAIDA_L - 34) / (AMZ.right - AMZ.left), (SAIDA_A - 4 - 56) / (AMZ.top - AMZ.bottom));
-    const larg = (AMZ.right - AMZ.left) * esc, alt = (AMZ.top - AMZ.bottom) * esc;
+    const embutida = await saida.embedPage(fontesPdf[p.arquivo].getPage(p.indice), corte);
+    const esc = Math.min((SAIDA_L - 34) / (corte.right - corte.left), (SAIDA_A - 4 - canhoto - 56) / (corte.top - corte.bottom));
+    const larg = (corte.right - corte.left) * esc, alt = (corte.top - corte.bottom) * esc;
     const x0 = (SAIDA_L - larg) / 2, y0 = 56;
     pagina.drawPage(embutida, { x: x0, y: y0, xScale: esc, yScale: esc });
+    if (linhas.length) {
+      const xc = 17, largura = SAIDA_L - 34;
+      let base = SAIDA_A - 4 - tamCanhoto;
+      for (const l of linhas) {
+        let tam = tamCanhoto;
+        while (tam > 5 && fontes.negrito.widthOfTextAtSize(l, tam) > largura) tam -= 0.5;
+        let txt = l;
+        while (fontes.negrito.widthOfTextAtSize(txt, tam) > largura) txt = txt.slice(0, -2) + '…';
+        pagina.drawText(txt, { x: xc, y: base, size: tam, font: fontes.negrito });
+        base -= entre;
+      }
+      const yLinha = SAIDA_A - 4 - canhoto + 3;
+      pagina.drawLine({ start: { x: xc, y: yLinha }, end: { x: xc + largura, y: yLinha }, thickness: 0.8, color: rgb(0, 0, 0), dashArray: [3, 2] });
+    }
     const num = `${n}/${total}`;
     pagina.drawText(num, { x: x0 + larg * 0.8, y: y0 + alt * 0.04, size: 8, font: fontes.negrito });
     desenharFaixa(pagina, danfe, fontes, rgb, true);
@@ -606,7 +701,7 @@ async function montar(arquivos, { pdfjsLib, PDFLib }) {
     avisos.push(`Pedido Amazon ${pedido}: a DANFE está no PDF, mas a etiqueta dela não. Nada saiu para ela.`);
   }
 
-  const erros = faltando + semNome + semLista + [...notas.keys()].filter(nf => !usadas.has(nf)).length + sobraAmazon.length + sobraTiktok.length;
+  const erros = faltando + semNome + semLista + semPedido +[...notas.keys()].filter(nf => !usadas.has(nf)).length + sobraAmazon.length + sobraTiktok.length;
   return { pdf: await saida.save(), avisos, total, comFaixa, flex, amazon: amazon.length, tiktok: tiktok.length, semNota, erros, conferencia };
 }
 </script>
@@ -616,6 +711,26 @@ const zona = document.getElementById('zona');
 const entrada = document.getElementById('arquivo');
 const resultado = document.getElementById('resultado');
 let ultimoLink = null;
+let ocr = null;
+
+function carregarScript(src) {
+  return new Promise((ok, falha) => {
+    const s = document.createElement('script');
+    s.src = src;
+    s.onload = ok;
+    s.onerror = () => falha(new Error('Não consegui baixar o leitor de etiquetas (OCR). Confira a internet.'));
+    document.head.appendChild(s);
+  });
+}
+
+async function lerTexto(imagem) {
+  if (!ocr) {
+    resultado.innerHTML = '<p>Lendo o pedido de cada etiqueta da Amazon. Na primeira vez leva até 1 minuto.</p>';
+    if (!window.Tesseract) await carregarScript('https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/tesseract.min.js');
+    ocr = await Tesseract.createWorker('eng');
+  }
+  return (await ocr.recognize(new Blob([imagem]))).data.text;
+}
 
 function guardado(chave) {
   try { return localStorage.getItem(chave) === '1'; } catch { return false; }
@@ -667,7 +782,7 @@ async function processar(lista) {
   try {
     const entradas = [];
     for (const f of arquivos) entradas.push({ nome: f.name, bytes: new Uint8Array(await f.arrayBuffer()) });
-    const r = await montar(entradas, { pdfjsLib, PDFLib });
+    const r = await montar(entradas, { pdfjsLib, PDFLib, lerTexto });
     if (ultimoLink) URL.revokeObjectURL(ultimoLink);
     ultimoLink = URL.createObjectURL(new Blob([r.pdf], { type: 'application/pdf' }));
     const classe = r.erros ? 'erro' : 'ok';
@@ -676,7 +791,7 @@ async function processar(lista) {
       : 'Nenhuma etiqueta encontrada no PDF.';
     resultado.innerHTML = `
       <p class="resumo ${classe}">${resumo}</p>
-      ${r.avisos.length ? `<ul>${r.avisos.map(a => `<li class="${/não está|não reconhecida|errado|não tem 10|etiqueta dela não|duas vezes|sem o nome/.test(a) ? 'erro' : ''}">${escapar(a)}</li>`).join('')}</ul>` : ''}
+      ${r.avisos.length ? `<ul>${r.avisos.map(a => `<li class="${/não está|não reconhecida|errado|não tem 10|etiqueta dela não|duas vezes|sem o nome|sem pedido legível/.test(a) ? 'erro' : ''}">${escapar(a)}</li>`).join('')}</ul>` : ''}
       ${r.total ? `<div class="botoes"><a href="${ultimoLink}" target="_blank" rel="noopener">Abrir para imprimir</a></div>` : ''}
       ${r.total ? htmlConferencia(r.conferencia, r.total) : ''}`;
     resultado.querySelectorAll('.produto input').forEach(c => { c.checked = guardado(c.dataset.chave); });
