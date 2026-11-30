@@ -131,6 +131,12 @@ test('pedido no texto do OCR, mesmo com "Order 1D"', () => {
   assert.equal(pedidoNoTexto('702-7777777-1234567 702-1111111-2222222'), null);
 });
 
+test('pedido da etiqueta Total Express, com traço longo e espaços', () => {
+  assert.equal(pedidoNoTexto('Order Id 701-—6963693 — 3448200'), '701-6963693-3448200');
+  assert.equal(pedidoNoTexto('Order Id 701 – 6963693 – 3448200'), '701-6963693-3448200');
+  assert.equal(pedidoNoTexto('Order Id 701 — 696369 — 3448200'), null);
+});
+
 import { createRequire } from 'module';
 import zlib from 'zlib';
 const requerer = createRequire(import.meta.url);

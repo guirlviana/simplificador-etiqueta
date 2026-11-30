@@ -177,7 +177,8 @@ function pedidoAmazon(nomeArquivo) {
 }
 
 function pedidoNoTexto(texto) {
-  const achados = new Set(String(texto || '').match(/(?<![\w-])\d{3}-\d{7}-\d{7}(?![\w-])/g) || []);
+  const limpo = String(texto || '').replace(/(?<![\w-])(\d{3})\s*[-–—]+\s*(\d{7})\s*[-–—]+\s*(\d{7})(?![\w-])/g, '$1-$2-$3');
+  const achados = new Set(limpo.match(/(?<![\w-])\d{3}-\d{7}-\d{7}(?![\w-])/g) || []);
   return achados.size === 1 ? [...achados][0] : null;
 }
 
