@@ -304,3 +304,10 @@ test('Shopee: a folha começa direto no produto, sem a linha "Shopee · Pedido"'
   const topo = itens.filter(i => Math.abs(i.y - alto) < 1).map(i => i.str).join(' ');
   assert.ok(topo.includes('Garrafa Térmica'), `no topo: ${topo}`);
 });
+
+test('Shopee: sem a linha de corte entre o canhoto e a etiqueta', async () => {
+  const doc = await pdfjsLib.getDocument({ data: (await umaShopee()).pdf.slice() }).promise;
+  const ops = await (await doc.getPage(1)).getOperatorList();
+  const tracejados = ops.fnArray.map((f, k) => f === pdfjsLib.OPS.setDash && ops.argsArray[k][0].length).filter(Boolean);
+  assert.equal(tracejados.length, 0);
+});

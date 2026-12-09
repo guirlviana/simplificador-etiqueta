@@ -438,7 +438,7 @@ function lerShopee(p) {
     const pedido = ((rotulo && col.filter(i => Math.abs(i.y - rotulo.y) < 2 && i.x > rotulo.x).sort((a, b) => a.x - b.x)[0]) || {}).str || '';
     const dest = col.find(i => /^DESTINAT/.test(i.str));
     const cliente = ((dest && col.filter(i => i.y < dest.y - 4).sort((a, b) => b.y - a.y)[0]) || {}).str || '';
-    const topo = Math.min(p.altura, (dest ? dest.y : titulo.y + 352) + 10);
+    const topo = Math.min(p.altura, (dest ? dest.y : titulo.y + 352) + 8);
     return { pedido, cliente, corte: { left: x0, right: x0 + 290, top: topo, bottom: titulo.y - 50 }, lista: checklistShopee(col, titulo, pedido, x0, metade) };
   });
 }
@@ -461,7 +461,6 @@ function quebrar(txt, fonte, tam, largura, maximo) {
 async function desenharShopee(saida, etq, produtos, fontes, PDFLib) {
   const { rgb, degrees } = PDFLib;
   const { normal, negrito } = fontes;
-  const preto = rgb(0, 0, 0);
   const margem = 4, lateral = 14, vao = 5;
   const largura = SAIDA_L - 2 * lateral;
   const muitos = produtos && produtos.length > 2;
@@ -495,7 +494,6 @@ async function desenharShopee(saida, etq, produtos, fontes, PDFLib) {
     pagina.drawText(t, { x: SAIDA_L / 2 - negrito.widthOfTextAtSize(t, 8) / 2, y: y - 15, size: 8, font: negrito, color: rgb(1, 1, 1) });
     y -= altoCanhoto;
   }
-  pagina.drawLine({ start: { x: lateral, y: y - vao / 2 }, end: { x: SAIDA_L - lateral, y: y - vao / 2 }, thickness: 0.8, color: preto, dashArray: [3, 2] });
   y -= vao;
   const c = etq.corte, lw = c.right - c.left, lh = c.top - c.bottom;
   const esc = Math.min(largura / lw, (y - margem) / lh);
