@@ -423,7 +423,7 @@ function checklistShopee(col, titulo, pedido, x0, metade) {
     const nome = entre(colProd, colSku).join(' ');
     const variacao = entre(colVar, colQtd).join(' ');
     const qtd = entre(colQtd).join('') || '1';
-    return { sku: entre(colSku, colVar).join(''), linhas: [[`${qtd} un · ${nome}`, variacao].filter(Boolean).join(' · ')] };
+    return { sku: entre(colSku, colVar).join(''), nome, variacao, qtd, linhas: [[`${qtd} un · ${nome}`, variacao].filter(Boolean).join(' · ')] };
   });
   const fundo = Math.min(...tabela.map(i => i.y));
   return { produtos, corte: { left: x0 + 8, right: x0 + metade - 8, top: cab.y + 8, bottom: fundo - 4 } };
@@ -439,8 +439,72 @@ function lerShopee(p) {
     const dest = col.find(i => /^DESTINAT/.test(i.str));
     const cliente = ((dest && col.filter(i => i.y < dest.y - 4).sort((a, b) => b.y - a.y)[0]) || {}).str || '';
     const topo = Math.min(p.altura, (dest ? dest.y : titulo.y + 352) + 10);
-    return { pedido, cliente, corte: { left: x0, right: x0 + metade, top: topo, bottom: titulo.y - 50 }, lista: checklistShopee(col, titulo, pedido, x0, metade) };
+    return { pedido, cliente, corte: { left: x0, right: x0 + 290, top: topo, bottom: titulo.y - 50 }, lista: checklistShopee(col, titulo, pedido, x0, metade) };
   });
+}
+
+function quebrar(txt, fonte, tam, largura, maximo) {
+  const linhas = [];
+  for (const palavra of txt.split(/\s+/).filter(Boolean)) {
+    const ultima = linhas[linhas.length - 1];
+    if (ultima !== undefined && fonte.widthOfTextAtSize(`${ultima} ${palavra}`, tam) <= largura) linhas[linhas.length - 1] = `${ultima} ${palavra}`;
+    else linhas.push(palavra);
+  }
+  if (linhas.length <= maximo) return linhas;
+  const corte = linhas.slice(0, maximo);
+  let resto = corte[maximo - 1];
+  while (resto.length > 1 && fonte.widthOfTextAtSize(resto + '…', tam) > largura) resto = resto.slice(0, -1);
+  corte[maximo - 1] = resto + '…';
+  return corte;
+}
+
+async function desenharShopee(saida, etq, produtos, titulo, num, fontes, PDFLib) {
+  const { rgb, degrees } = PDFLib;
+  const { normal, negrito } = fontes;
+  const preto = rgb(0, 0, 0);
+  const margem = 4, lateral = 14, cabec = 11, vao = 5;
+  const largura = SAIDA_L - 2 * lateral;
+  const muitos = produtos && produtos.length > 2;
+  const tamNome = muitos ? 8 : 10, tamSku = muitos ? 7 : 8, entre = 1.15;
+  const blocos = (produtos || []).map(pr => {
+    const qtd = `${pr.qtd}x `;
+    const nome = quebrar(pr.nome, negrito, tamNome, largura - negrito.widthOfTextAtSize(qtd, tamNome), muitos ? 1 : 2);
+    const extra = [pr.sku && `SKU ${pr.sku}`, pr.variacao].filter(Boolean).join(' · ');
+    return { qtd, nome, extra };
+  });
+  const altoCanhoto = produtos ? blocos.reduce((s, b) => s + b.nome.length * tamNome * entre + (b.extra ? tamSku * entre : 0) + 3, 0) : 24;
+  const pagina = saida.addPage([SAIDA_L, SAIDA_A]);
+  let y = SAIDA_A - margem;
+  pagina.drawText(titulo, { x: lateral, y: y - 8, size: 8, font: negrito });
+  pagina.drawText(num, { x: SAIDA_L - lateral - negrito.widthOfTextAtSize(num, 9), y: y - 8, size: 9, font: negrito });
+  y -= cabec;
+  if (produtos) {
+    for (const b of blocos) {
+      const lq = negrito.widthOfTextAtSize(b.qtd, tamNome);
+      b.nome.forEach((l, k) => {
+        y -= tamNome * entre;
+        if (k === 0) pagina.drawText(b.qtd, { x: lateral, y: y + 2, size: tamNome, font: negrito });
+        pagina.drawText(l, { x: lateral + lq, y: y + 2, size: tamNome, font: negrito });
+      });
+      if (b.extra) {
+        y -= tamSku * entre;
+        pagina.drawText(quebrar(b.extra, normal, tamSku, largura - lq, 1)[0], { x: lateral + lq, y: y + 2, size: tamSku, font: normal });
+      }
+      y -= 3;
+    }
+  } else {
+    pagina.drawRectangle({ x: lateral, y: y - altoCanhoto, width: largura, height: altoCanhoto, color: rgb(0.75, 0.1, 0.1) });
+    const t = 'CHECKLIST DO PEDIDO NÃO ENCONTRADO NO PDF';
+    pagina.drawText(t, { x: SAIDA_L / 2 - negrito.widthOfTextAtSize(t, 8) / 2, y: y - 15, size: 8, font: negrito, color: rgb(1, 1, 1) });
+    y -= altoCanhoto;
+  }
+  pagina.drawLine({ start: { x: lateral, y: y - vao / 2 }, end: { x: SAIDA_L - lateral, y: y - vao / 2 }, thickness: 0.8, color: preto, dashArray: [3, 2] });
+  y -= vao;
+  const c = etq.corte, lw = c.right - c.left, lh = c.top - c.bottom;
+  const esc = Math.min(largura / lw, (y - margem) / lh);
+  const x0 = (SAIDA_L - lw * esc) / 2;
+  pagina.drawPage(await saida.embedPage(etq.origem.getPage(etq.indice), c), { x: x0, y: margem, xScale: esc, yScale: esc });
+  desenharAviso(pagina, negrito, degrees, y, margem, x0 / 2);
 }
 
 async function desenharCanhoto(saida, etq, lista, titulo, num, fontes, PDFLib) {
@@ -743,7 +807,7 @@ async function montar(arquivos, { pdfjsLib, PDFLib, lerTexto }) {
     if (Math.abs(e.p.largura - 595) > 2 || Math.abs(e.p.altura - 842) > 2) {
       avisos.push(`Shopee ${e.pedido}: a folha não é A4. Confira se a etiqueta saiu inteira.`);
     }
-    await desenharCanhoto(saida, { origem, indice, corte: e.corte }, e.lista && { ...e.lista, origem, indice }, `Shopee · Pedido ${e.pedido}`, `${n}/${total}`, fontes, PDFLib);
+    await desenharShopee(saida, { origem, indice, corte: e.corte }, e.lista && e.lista.produtos, `Shopee · Pedido ${e.pedido}`, `${n}/${total}`, fontes, PDFLib);
   }
   const sobraTiktok = [...listasTiktok.keys()].filter(pedido => !usadasTiktok.has(pedido));
   for (const pedido of sobraTiktok) {

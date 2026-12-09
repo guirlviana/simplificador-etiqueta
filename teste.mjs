@@ -258,7 +258,7 @@ test('Shopee: duas etiquetas por folha A4, cada uma com o checklist como canhoto
   assert.equal(r.total, 2);
   assert.equal(r.shopee, 2);
   assert.deepEqual(r.conferencia.map(c => [c.venda, c.cliente]), [['261208AAAAAAA1', 'Cliente Um'], ['261208BBBBBBB2', 'Cliente Dois']]);
-  assert.deepEqual(r.conferencia[0].produtos, [{ sku: 'termica-preta-aladdin', linhas: ['1 un · Garrafa Térmica Aladdin 1,8l · Preto'] }]);
+  assert.deepEqual(r.conferencia[0].produtos.map(({ sku, linhas }) => ({ sku, linhas })), [{ sku: 'termica-preta-aladdin', linhas: ['1 un · Garrafa Térmica Aladdin 1,8l · Preto'] }]);
   assert.deepEqual(r.conferencia[1].produtos.map(p => p.linhas[0]), ['2 un · Kit 6 Taças Martini Nadir', '1 un · Kit Kitekat Sachê 24un']);
   const saida = await PDFLib.PDFDocument.load(r.pdf);
   assert.equal(saida.getPageCount(), 2);
@@ -270,4 +270,29 @@ test('Shopee: etiqueta sem o checklist sai, mas é erro', async () => {
   assert.equal(r.total, 1);
   assert.equal(r.erros, 1);
   assert.ok(r.avisos.some(a => a.includes('Shopee 261208AAAAAAA1')));
+});
+
+async function textoDaSaida(pdf, pagina) {
+  const doc = await pdfjsLib.getDocument({ data: pdf.slice() }).promise;
+  const p = await doc.getPage(pagina);
+  return (await p.getTextContent()).items.filter(i => i.str.trim()).map(i => ({ str: i.str, y: i.transform[5], tam: Math.hypot(i.transform[0], i.transform[1]) }));
+}
+
+const umaShopee = async () => montar([{ nome: 'shopee.pdf', bytes: await pdfDeItens([
+  ...etiquetaShopee(0, '261208AAAAAAA1', 'Cliente Um'),
+  ...checklistShopee(0, '261208AAAAAAA1', [[1, ['Garrafa Térmica', 'Aladdin 1,8l'], ['termica-preta-', 'aladdin'], 'Preto', 1]]),
+]) }], { pdfjsLib, PDFLib });
+
+test('Shopee: o canhoto sai em letra que dá para ler na impressora', async () => {
+  const itens = await textoDaSaida((await umaShopee()).pdf, 1);
+  const produto = itens.find(i => i.str.includes('Garrafa Térmica'));
+  assert.ok(produto, 'o nome do produto está no canhoto');
+  assert.ok(produto.tam >= 8, `letra do produto com ${produto.tam.toFixed(1)} pt`);
+  assert.ok(itens.some(i => i.str.includes('termica-preta-aladdin')), 'o SKU está no canhoto');
+});
+
+test('Shopee: a etiqueta desce até perto do pé da folha', async () => {
+  const itens = await textoDaSaida((await umaShopee()).pdf, 1);
+  const chave = itens.find(i => i.str === '35261236959020000131553910000000261517094909');
+  assert.ok(chave.y < 45, `chave a ${chave.y.toFixed(1)} pt do pé`);
 });
