@@ -24,6 +24,10 @@ No TikTok, baixe as etiquetas com a lista do pedido (Packing List). Sai uma folh
 pedido: os produtos no topo, como um canhoto, a etiqueta J&T embaixo e o aviso de frágil nas bordas.
 A etiqueta e a lista se ligam pelo número do pedido.
 
+Na Shopee, baixe as etiquetas em A4 com o checklist de carregamento. Cada folha traz até duas
+etiquetas. Sai uma folha 10x15 por pedido: o checklist no topo, como um canhoto, a etiqueta
+embaixo e o aviso de frágil nas bordas. O DANFE simplificado já vem dentro da etiqueta.
+
 Use em https://guirlviana.github.io/simplificador-etiqueta/
 
 1. No Mercado Livre, baixe as etiquetas no formato 10x15, com a DANFE.

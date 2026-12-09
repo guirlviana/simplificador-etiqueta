@@ -213,3 +213,61 @@ test('etiqueta com o pedido no nome do arquivo não usa o OCR', async () => {
   assert.equal(r.amazon, 1);
   assert.deepEqual(r.conferencia[0].produtos.map(p => p.sku), ['610022']);
 });
+
+async function pdfDeItens(itens) {
+  const doc = await PDFLib.PDFDocument.create();
+  const fonte = await doc.embedFont(PDFLib.StandardFonts.Helvetica);
+  const pagina = doc.addPage([595, 842]);
+  for (const [x, y, str] of itens) pagina.drawText(str, { x, y, size: 5, font: fonte });
+  return doc.save();
+}
+
+const etiquetaShopee = (dx, pedido, cliente) => [
+  [dx + 8.7, 830.5, 'DESTINATÁRIO'], [dx + 14.3, 816.3, cliente], [dx + 14.3, 799.1, 'Rua Teste, 10'],
+  [dx + 14.3, 763.2, 'CEP:'], [dx + 39.8, 763.2, '01000-000'], [dx + 14.3, 753.5, 'Pedido:'], [dx + 191.1, 753.5, 'R'], [dx + 51.1, 753.5, pedido],
+  [dx + 14.3, 543.3, 'REMETENTE'], [dx + 14.3, 533.5, 'VIANA SHOPSTORE'], [dx + 14.3, 489.4, 'Envio previsto:'],
+  [dx + 85.9, 478.2, 'DANFE SIMPLIFICADO - ETIQUETA'], [dx + 52.5, 470.7, 'NF:'], [dx + 65.2, 470.7, '26'],
+  [dx + 75.4, 463.2, '35261236959020000131553910000000261517094909'], [dx + 140.1, 413.2, 'Corte aqui'],
+];
+
+const checklistShopee = (dx, pedido, linhas) => [
+  [dx + 167.8, 395.2, 'Checklist de'], [dx + 167.8, 384.0, 'carregamento'],
+  [dx + 18.1, 363.4, 'ID Pedido'], [dx + 59.5, 364.1, `${pedido} package 1`],
+  [dx + 14.5, 342, '#'], [dx + 68.9, 342, 'Produto'], [dx + 122.8, 342, 'SKU'], [dx + 176.8, 342, 'Variação'], [dx + 230.7, 342, 'Quantidade'],
+  ...linhas.flatMap(([n, nome, sku, variacao, qtd], k) => {
+    const y = 336 - k * 20;
+    return [
+      [dx + 14.5, y, String(n)], [dx + 68.9, y, nome[0]], [dx + 68.9, y - 5.2, nome[1]],
+      [dx + 122.8, y, sku[0]], [dx + 122.8, y - 5.2, sku[1]], ...(variacao ? [[dx + 176.8, y, variacao]] : []), [dx + 230.7, y, String(qtd)],
+    ];
+  }),
+];
+
+test('Shopee: duas etiquetas por folha A4, cada uma com o checklist como canhoto', async () => {
+  const bytes = await pdfDeItens([
+    ...etiquetaShopee(0, '261208AAAAAAA1', 'Cliente Um'),
+    ...checklistShopee(0, '261208AAAAAAA1', [[1, ['Garrafa Térmica', 'Aladdin 1,8l'], ['termica-preta-', 'aladdin'], 'Preto', 1]]),
+    ...etiquetaShopee(297.5, '261208BBBBBBB2', 'Cliente Dois'),
+    ...checklistShopee(297.5, '261208BBBBBBB2', [
+      [1, ['Kit 6 Taças', 'Martini Nadir'], ['7228', ''], '', 2],
+      [2, ['Kit Kitekat', 'Sachê 24un'], ['kitekat-sache-', 'cordeiro-24un'], '', 1],
+    ]),
+  ]);
+  const r = await montar([{ nome: 'shopee.pdf', bytes }], { pdfjsLib, PDFLib });
+  assert.equal(r.erros, 0);
+  assert.equal(r.total, 2);
+  assert.equal(r.shopee, 2);
+  assert.deepEqual(r.conferencia.map(c => [c.venda, c.cliente]), [['261208AAAAAAA1', 'Cliente Um'], ['261208BBBBBBB2', 'Cliente Dois']]);
+  assert.deepEqual(r.conferencia[0].produtos, [{ sku: 'termica-preta-aladdin', linhas: ['1 un · Garrafa Térmica Aladdin 1,8l · Preto'] }]);
+  assert.deepEqual(r.conferencia[1].produtos.map(p => p.linhas[0]), ['2 un · Kit 6 Taças Martini Nadir', '1 un · Kit Kitekat Sachê 24un']);
+  const saida = await PDFLib.PDFDocument.load(r.pdf);
+  assert.equal(saida.getPageCount(), 2);
+});
+
+test('Shopee: etiqueta sem o checklist sai, mas é erro', async () => {
+  const bytes = await pdfDeItens(etiquetaShopee(0, '261208AAAAAAA1', 'Cliente Um'));
+  const r = await montar([{ nome: 'shopee.pdf', bytes }], { pdfjsLib, PDFLib });
+  assert.equal(r.total, 1);
+  assert.equal(r.erros, 1);
+  assert.ok(r.avisos.some(a => a.includes('Shopee 261208AAAAAAA1')));
+});
