@@ -296,3 +296,11 @@ test('Shopee: a etiqueta desce até perto do pé da folha', async () => {
   const chave = itens.find(i => i.str === '35261236959020000131553910000000261517094909');
   assert.ok(chave.y < 45, `chave a ${chave.y.toFixed(1)} pt do pé`);
 });
+
+test('Shopee: a folha começa direto no produto, sem a linha "Shopee · Pedido"', async () => {
+  const itens = await textoDaSaida((await umaShopee()).pdf, 1);
+  assert.ok(!itens.some(i => i.str.startsWith('Shopee · Pedido')));
+  const alto = Math.max(...itens.map(i => i.y));
+  const topo = itens.filter(i => Math.abs(i.y - alto) < 1).map(i => i.str).join(' ');
+  assert.ok(topo.includes('Garrafa Térmica'), `no topo: ${topo}`);
+});
