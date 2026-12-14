@@ -735,11 +735,13 @@ async function montar(arquivos, { pdfjsLib, PDFLib, lerTexto }) {
       faltando++;
       avisos.push(`Pedido Amazon ${pedido}: a DANFE não está no PDF. A etiqueta saiu com um aviso em vermelho.`);
     }
-    if (!lote && (Math.abs(p.largura - 612) > 2 || Math.abs(p.altura - 792) > 2)) {
+    const carta = Math.abs(p.largura - 612) <= 2 && Math.abs(p.altura - 792) <= 2;
+    const dezPorQuinze = Math.abs(p.largura / p.altura - 2 / 3) < 0.01;
+    if (!lote && !carta && !dezPorQuinze) {
       avisos.push(`Pedido Amazon ${pedido}: a página da etiqueta não tem o tamanho esperado. Confira se a etiqueta saiu inteira.`);
     }
 
-    const corte = lote ? { left: 0, right: p.largura, bottom: 0, top: p.altura } : AMZ;
+    const corte = lote || !carta ? { left: 0, right: p.largura, bottom: 0, top: p.altura } : AMZ;
     const linhas = produtos.map(pr => pr.linhas[0]);
     const tamCanhoto = 7, entre = 9;
     const canhoto = linhas.length ? 8 + linhas.length * entre : 0;

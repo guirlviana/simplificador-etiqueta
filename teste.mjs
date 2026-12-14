@@ -311,3 +311,19 @@ test('Shopee: sem a linha de corte entre o canhoto e a etiqueta', async () => {
   const tracejados = ops.fnArray.map((f, k) => f === pdfjsLib.OPS.setDash && ops.argsArray[k][0].length).filter(Boolean);
   assert.equal(tracejados.length, 0);
 });
+
+test('etiqueta 10x15 do PNG do Seller Central sai inteira, sem o corte da página Carta', async () => {
+  const doc = await PDFLib.PDFDocument.create();
+  doc.addPage([288, 432]).drawRectangle({ x: 10, y: 10, width: 268, height: 412 });
+  const r = await montar([
+    { nome: 'etiqueta-amazon-702-1111111-1111111.pdf', bytes: await doc.save() },
+    await danfePdf('702-1111111-1111111'),
+  ], { pdfjsLib, PDFLib });
+  assert.equal(r.erros, 0);
+  assert.deepEqual(r.avisos, []);
+  const saida = await PDFLib.PDFDocument.load(r.pdf);
+  const caixas = saida.context.enumerateIndirectObjects()
+    .map(([, o]) => o.dict && o.dict.get(PDFLib.PDFName.of('BBox')))
+    .filter(Boolean).map(b => b.asArray().map(n => n.asNumber()));
+  assert.ok(caixas.some(b => b.join(',') === '0,0,288,432'), JSON.stringify(caixas));
+});
