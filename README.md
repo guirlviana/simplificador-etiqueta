@@ -33,6 +33,16 @@ o checklist no topo, como um canhoto, e a etiqueta embaixo.
 
 Use em https://guirlviana.github.io/simplificador-etiqueta/
 
+Antes de soltar o PDF, escolha a ordem das etiquetas:
+
+| Ordem | O que faz |
+|---|---|
+| Como veio | A ordem do PDF |
+| Por SKU | Pelo menor SKU do pedido. O pedido sem SKU vai para o fim |
+| Pedidos com vários itens primeiro | Pedido com 2 SKUs ou mais, ou com 2 unidades ou mais, vai na frente. Pedido com 1 SKU e 1 unidade vai para o fim |
+
+A página guarda a escolha. Trocar a ordem refaz o último PDF. Cada canal (ML, Amazon, TikTok, Shopee) é ordenado no seu próprio bloco.
+
 1. No Mercado Livre, baixe as etiquetas no formato 10x15, com a DANFE.
 2. Solte o PDF na página.
 3. Clique em "Abrir para imprimir".
@@ -43,7 +53,7 @@ O PDF fica no seu computador. A página não envia nada para nenhum servidor.
 
 ```
 npm install
-node simplificar.mjs [--separar <pasta>] <saida.pdf> <entrada.pdf>...
+node simplificar.mjs [--separar <pasta>] [--ordem sku|varios] <saida.pdf> <entrada.pdf>...
 ```
 
 Com `--separar`, sai também um PDF por venda na pasta: `<pasta>/<venda>.pdf`.

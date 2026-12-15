@@ -104,7 +104,7 @@ CST . . . . . . . .
 test('DANFE da Amazon: produto, quantidade e SKU das Observações', () => {
   const d = lerDanfe(danfeAmazon('702-1234567-7654321', ' SKU 610022', itemCopos));
   assert.equal(d.pedido, '702-1234567-7654321');
-  assert.deepEqual(produtosDaDanfe(d), [{ sku: '610022', linhas: ['1 un · Conjunto 6 Copos 300ml Nadir Poema · SKU 610022'] }]);
+  assert.deepEqual(produtosDaDanfe(d), [{ sku: '610022', qtd: 1, linhas: ['1 un · Conjunto 6 Copos 300ml Nadir Poema · SKU 610022'] }]);
 });
 
 test('DANFE da Amazon com dois produtos e dois SKUs', () => {
@@ -117,7 +117,7 @@ test('DANFE da Amazon com dois produtos e dois SKUs', () => {
 
 test('DANFE antiga sem SKU: só o produto e a quantidade', () => {
   const d = lerDanfe(danfeAmazon('702-1234567-7654321', '', itemCopos));
-  assert.deepEqual(produtosDaDanfe(d), [{ sku: '', linhas: ['1 un · Conjunto 6 Copos 300ml Nadir Poema'] }]);
+  assert.deepEqual(produtosDaDanfe(d), [{ sku: '', qtd: 1, linhas: ['1 un · Conjunto 6 Copos 300ml Nadir Poema'] }]);
 });
 
 test('número de SKUs diferente do número de produtos: sem SKU', () => {
@@ -364,4 +364,40 @@ test('etiqueta 10x15 do PNG do Seller Central sai inteira, sem o corte da págin
     .map(([, o]) => o.dict && o.dict.get(PDFLib.PDFName.of('BBox')))
     .filter(Boolean).map(b => b.asArray().map(n => n.asNumber()));
   assert.ok(caixas.some(b => b.join(',') === '0,0,288,432'), JSON.stringify(caixas));
+});
+
+const { ordenar } = new Function(nucleo + '\nreturn { ordenar };')();
+const pedido = (venda, ...produtos) => ({ venda, produtos: produtos.map(([sku, qtd]) => ({ sku, qtd })) });
+
+test('ordem por SKU: o menor SKU do pedido decide, e o pedido sem SKU vai para o fim', () => {
+  const lista = [pedido('a', ['copo-190', 1]), pedido('b'), pedido('c', ['taca-7228', 1], ['baygon', 1]), pedido('d', ['Copo-2', 1]), pedido('e', ['copo-10', 1])];
+  assert.deepEqual(ordenar(lista, p => p.produtos, 'sku').map(p => p.venda), ['c', 'd', 'e', 'a', 'b']);
+});
+
+test('ordem vários primeiro: 2 SKUs ou 2 un na frente, 1 SKU com 1 un no fim, sem mudar a ordem de cada grupo', () => {
+  const lista = [pedido('a', ['x', 1]), pedido('b', ['y', 2]), pedido('c', ['z', 1]), pedido('d', ['x', 1], ['y', 1]), pedido('e'), pedido('f', ['w', '3'])];
+  assert.deepEqual(ordenar(lista, p => p.produtos, 'varios').map(p => p.venda), ['b', 'd', 'f', 'a', 'c', 'e']);
+});
+
+test('sem ordem: a lista sai como veio', () => {
+  const lista = [pedido('b', ['y', 1]), pedido('a', ['x', 2])];
+  assert.deepEqual(ordenar(lista, p => p.produtos, '').map(p => p.venda), ['b', 'a']);
+});
+
+test('Shopee em ordem de SKU: a conferência e as folhas seguem a ordem nova', async () => {
+  const folha = (pedido, sku, qtd, dx) => [
+    ...etiquetaShopee(dx, pedido, `Cliente ${pedido}`),
+    ...checklistShopee(dx, pedido, [[1, ['Produto', sku], [sku, ''], '', qtd]]),
+  ];
+  const bytes = await pdfDeItens([...folha('261208ZZZZZZZ1', 'zeta', 1, 0), ...folha('261208AAAAAAA2', 'alfa', 1, 297.5)]);
+  const r = await montar([{ nome: 'shopee.pdf', bytes }], { pdfjsLib, PDFLib, ordem: 'sku' });
+  assert.deepEqual(r.conferencia.map(c => [c.numero, c.venda]), [[1, '261208AAAAAAA2'], [2, '261208ZZZZZZZ1']]);
+  assert.ok((await textoDaSaida(r.pdf, 1)).some(i => i.str.includes('alfa')));
+  const v = await montar([{ nome: 'shopee.pdf', bytes: await pdfDeItens([...folha('261208ZZZZZZZ1', 'zeta', 1, 0), ...folha('261208AAAAAAA2', 'alfa', 2, 297.5)]) }], { pdfjsLib, PDFLib, ordem: 'varios' });
+  assert.deepEqual(v.conferencia.map(c => c.venda), ['261208AAAAAAA2', '261208ZZZZZZZ1']);
+});
+
+test('Amazon guarda a quantidade de cada produto', () => {
+  const d = lerDanfe(danfeAmazon('702-1234567-7654321', ' SKU 610022, KIT-TACAS-6', itemCopos + '\n' + itemTacas));
+  assert.deepEqual(produtosDaDanfe(d).map(p => [p.sku, p.qtd]), [['610022', 1], ['KIT-TACAS-6', 2]]);
 });

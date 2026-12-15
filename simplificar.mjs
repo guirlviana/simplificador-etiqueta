@@ -6,6 +6,9 @@ import pdfjsLib from 'pdfjs-dist/legacy/build/pdf.js';
 const args = process.argv.slice(2);
 const iSeparar = args.indexOf('--separar');
 const separar = iSeparar >= 0 ? args.splice(iSeparar, 2)[1] : null;
+const iOrdem = args.indexOf('--ordem');
+const ordem = iOrdem >= 0 ? args.splice(iOrdem, 2)[1] : '';
+if (!['', 'sku', 'varios'].includes(ordem)) { console.error('--ordem aceita sku ou varios'); process.exit(2); }
 const [saida, ...entradas] = args;
 const html = fs.readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const nucleo = html.match(/<script id="nucleo">([\s\S]*?)<\/script>/)[1];
@@ -23,7 +26,7 @@ async function lerTexto(imagem) {
   return (await ocr.recognize(Buffer.from(imagem))).data.text;
 }
 
-const r = await montar(arquivos, { pdfjsLib, PDFLib, lerTexto });
+const r = await montar(arquivos, { pdfjsLib, PDFLib, lerTexto, ordem });
 if (ocr) await ocr.terminate();
 fs.writeFileSync(saida, r.pdf);
 if (separar) {
