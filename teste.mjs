@@ -264,6 +264,30 @@ test('Shopee: duas etiquetas por folha A4, cada uma com o checklist como canhoto
   assert.equal(saida.getPageCount(), 2);
 });
 
+const entregaDireta = (pedido, cliente) => [
+  [86, 833, 'DANFE SIMPLIFICADO - ETIQUETA'], [50, 824, 'NF:'], [62, 824, '48'],
+  [75, 784, '35261236959020000131553910000000481578969627'],
+  [67, 771, 'DESTINATÁRIO'], [65, 761, cliente], [65, 746, 'Av Caio de A Prado, 26'],
+  [65, 714, 'CEP:'], [86, 714, '08072-130'], [181, 714, 'Pedido:'], [212, 714, pedido],
+  [86, 692, 'ENTREGA DIRETA'], [69, 671, 'Data de entrega:'], [163, 671, '15/12/2026'],
+  [40, 505, 'BR2666705340555'], [9, 477, 'REMETENTE'], [9, 467, 'VIANA SHOPSTORE'], [9, 436, 'CEP:'], [28, 436, '08253130'],
+  [140, 413, 'Corte aqui'],
+  [168, 395, 'Checklist de'], [168, 384, 'carregamento'], [18, 363, 'ID Pedido'], [59, 364, `${pedido} package 1`],
+  [15, 342, '#'], [69, 342, 'Produto'], [123, 342, 'SKU'], [177, 342, 'Variação'], [231, 342, 'Quantidade'],
+  [15, 336, '1'], [69, 336, 'Garrafa Térmica De'], [69, 331, 'Mesa Rattan 1 Litro'], [123, 336, 'garrafa-aladdin-rattan-'], [123, 331, '1l'], [231, 336, '2'],
+];
+
+test('Shopee entrega direta: uma etiqueta A4 com o DANFE no topo e o checklist como canhoto', async () => {
+  const r = await montar([{ nome: 'oiab.pdf', bytes: await pdfDeItens(entregaDireta('26121516DWYVM5', 'Marta Rejane')) }], { pdfjsLib, PDFLib });
+  assert.equal(r.erros, 0);
+  assert.equal(r.shopee, 1);
+  assert.deepEqual(r.conferencia.map(c => [c.venda, c.cliente]), [['26121516DWYVM5', 'Marta Rejane']]);
+  assert.deepEqual(r.conferencia[0].produtos.map(({ sku, linhas }) => ({ sku, linhas })), [{ sku: 'garrafa-aladdin-rattan-1l', linhas: ['2 un · Garrafa Térmica De Mesa Rattan 1 Litro'] }]);
+  const textos = (await textoDaSaida(r.pdf, 1)).map(i => i.str);
+  for (const t of ['35261236959020000131553910000000481578969627', 'ENTREGA DIRETA', 'VIANA SHOPSTORE', '08253130']) assert.ok(textos.includes(t), `falta ${t}`);
+  for (const t of ['Checklist de', 'Corte aqui']) assert.ok(!textos.includes(t), `sobrou ${t}`);
+});
+
 test('Shopee: etiqueta sem o checklist sai, mas é erro', async () => {
   const bytes = await pdfDeItens(etiquetaShopee(0, '261208AAAAAAA1', 'Cliente Um'));
   const r = await montar([{ nome: 'shopee.pdf', bytes }], { pdfjsLib, PDFLib });

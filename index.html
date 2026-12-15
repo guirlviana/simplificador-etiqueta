@@ -224,7 +224,7 @@ function classificar(texto) {
   if (/Identifi+ca[cç][aã]o/i.test(texto) && /Produto/.test(texto)) return 'separacao';
   if (/DECLARA[CÇ][AÃ]O DE CONTE[UÚ]DO/i.test(texto)) return 'declaracao';
   if (/(?:Venda|Pack|Envio)(?: ID)?:/.test(texto) && /CEP:/.test(texto)) return 'etiqueta';
-  if (/DANFE SIMPLIFICADO\s*-\s*ETIQUETA/.test(texto) && /Envio previsto:/.test(texto) && /REMETENTE/.test(texto)) return 'shopee';
+  if (/DANFE SIMPLIFICADO\s*-\s*ETIQUETA/.test(texto) && /Envio previsto:|ENTREGA DIRETA/.test(texto) && /REMETENTE/.test(texto)) return 'shopee';
   if (/Pedido:\s*\d+/.test(texto) && /DESTINAT[AÁ]RIO/.test(texto) && /REMETENTE/.test(texto)) return 'tiktok';
   if (/Packing List/.test(texto) && /Tracking number:\s*\d+/.test(texto)) return 'packing';
   if (!texto.trim()) return 'imagem';
@@ -438,8 +438,15 @@ function lerShopee(p) {
     const pedido = ((rotulo && col.filter(i => Math.abs(i.y - rotulo.y) < 2 && i.x > rotulo.x).sort((a, b) => a.x - b.x)[0]) || {}).str || '';
     const dest = col.find(i => /^DESTINAT/.test(i.str));
     const cliente = ((dest && col.filter(i => i.y < dest.y - 4).sort((a, b) => b.y - a.y)[0]) || {}).str || '';
+    const lista = checklistShopee(col, titulo, pedido, x0, metade);
+    if (col.some(i => i.str === 'ENTREGA DIRETA')) {
+      const tesoura = col.find(i => i.str === 'Corte aqui' && i.y < titulo.y);
+      const rem = col.find(i => i.str === 'REMETENTE');
+      const fundo = tesoura ? tesoura.y + 8 : (rem ? rem.y - 50 : titulo.y - 430);
+      return { pedido, cliente, corte: { left: x0, right: x0 + metade, top: Math.min(p.altura, titulo.y + 10), bottom: fundo }, lista };
+    }
     const topo = Math.min(p.altura, (dest ? dest.y : titulo.y + 352) + 8);
-    return { pedido, cliente, corte: { left: x0, right: x0 + 290, top: topo, bottom: titulo.y - 50 }, lista: checklistShopee(col, titulo, pedido, x0, metade) };
+    return { pedido, cliente, corte: { left: x0, right: x0 + 290, top: topo, bottom: titulo.y - 50 }, lista };
   });
 }
 

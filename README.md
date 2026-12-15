@@ -28,6 +28,9 @@ Na Shopee, baixe as etiquetas em A4 com o checklist de carregamento. Cada folha 
 etiquetas. Sai uma folha 10x15 por pedido: o checklist no topo, como um canhoto, a etiqueta
 embaixo e o aviso de frágil nas bordas. O DANFE simplificado já vem dentro da etiqueta.
 
+Na entrega direta da Shopee, a folha A4 traz uma etiqueta só, com o DANFE no topo. O resultado é o mesmo:
+o checklist no topo, como um canhoto, e a etiqueta embaixo.
+
 Use em https://guirlviana.github.io/simplificador-etiqueta/
 
 1. No Mercado Livre, baixe as etiquetas no formato 10x15, com a DANFE.
